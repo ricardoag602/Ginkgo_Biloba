@@ -1,0 +1,7 @@
+[package]
+name = "engine-core"
+description = "Simulation timing and action input for the 2D engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false

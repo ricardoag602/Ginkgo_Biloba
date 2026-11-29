@@ -1,0 +1,22 @@
+[workspace]
+members = [
+    "crates/engine-2d",
+    "crates/engine-audio",
+    "crates/engine-core",
+    "crates/engine-rhythm",
+    "crates/engine-scene",
+    "crates/ginkgo-game",
+    "crates/rhythm-test",
+]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+
+[workspace.dependencies]
+engine-2d = { path = "crates/engine-2d" }
+engine-audio = { path = "crates/engine-audio" }
+engine-core = { path = "crates/engine-core" }
+engine-rhythm = { path = "crates/engine-rhythm" }

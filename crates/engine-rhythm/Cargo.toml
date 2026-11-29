@@ -1,0 +1,7 @@
+[package]
+name = "engine-rhythm"
+description = "Playback positions, beat timing, and input judgment for music-driven gameplay"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false

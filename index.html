@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101715">
+  <title>Ginkgo Biloba</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="world.js" defer></script>
+  <script src="music.js" defer></script>
+  <script src="art.js" defer></script>
+  <script src="game.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="masthead">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><i></i></span>
+        <div><p class="eyebrow">BOTANICAL RHYTHM ROGUELIKE</p><h1>GINKGO <em>BILOBA</em></h1></div>
+      </div>
+      <div class="utilities">
+        <button id="guide-button" class="utility" type="button">Field guide</button>
+        <button id="audio-button" class="utility" type="button" aria-pressed="true"><span aria-hidden="true">♪</span> Sound on</button>
+      </div>
+    </header>
+
+    <section class="cabinet" aria-label="Ginkgo Biloba game">
+      <header class="sector">
+        <div class="sector-location"><span class="status-light" aria-hidden="true"></span><span id="sector-name">BLACKWATER FEN</span><span class="separator"></span><span id="sector-count" class="muted-text">REGION 01 / 07</span></div>
+        <div id="route" class="route" aria-label="Expedition progress"></div>
+        <button id="pause-button" class="utility pause" type="button" disabled>Pause</button>
+      </header>
+
+      <div class="arena" id="arena">
+        <canvas id="field" width="480" height="260" aria-label="Top-down battlefield"></canvas>
+        <div class="arena-shade" aria-hidden="true"></div>
+        <div class="arena-hud" id="arena-hud" hidden>
+          <div class="health-box"><span class="eyebrow">VITALS</span><div id="health-pips" class="health-pips" aria-hidden="true"></div><span id="health-label" class="health-label"></span></div>
+          <div class="hostiles-box"><strong id="hostiles">0</strong><span class="eyebrow">HOSTILES</span></div>
+        </div>
+        <div id="combat-toast" class="combat-toast" aria-hidden="true"></div>
+        <div id="overlay" class="overlay">
+          <div class="panel" id="panel" aria-live="polite">
+            <p class="eyebrow panel-kicker">THE CANOPY HAS TURNED</p>
+            <h2>Find the <em>last ginkgo.</em></h2>
+            <p class="panel-copy">A mutation has turned the plant kingdom against us. Follow the signal through seven regions and bring back the cure.</p>
+            <button id="start-button" class="primary" type="button">Begin expedition <span aria-hidden="true">→</span></button>
+            <p class="panel-foot">Move freely. Strike on the beat.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="rhythm-deck">
+        <div class="track-info"><span class="track-symbol" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><div><p id="track-name">BLACKWATER SIGNAL</p><p id="track-meta" class="muted-text">112 BPM · ELECTRO ROCK</p></div></div>
+        <div class="beat-display" aria-label="Beat timing"><div class="beat-row" id="beat-row" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div class="beat-track" aria-hidden="true"><div id="beat-fill" class="beat-fill"></div></div><div id="rhythm-message" class="beat-label">STRIKE ON THE PULSE</div></div>
+        <div class="streak"><strong id="streak">0<span>×</span></strong><span class="eyebrow">BEAT STREAK</span></div>
+      </div>
+    </section>
+
+    <div class="field-footer">
+      <div class="loadout"><span class="eyebrow">LOADOUT</span><span id="loadout">Field Driver <span class="loadout-divider">/</span> Stock grip</span></div>
+      <div class="controls" aria-label="Keyboard and mouse controls"><span><kbd>WASD</kbd> Move</span><span><kbd>CLICK</kbd><kbd>SPACE</kbd> Strike</span><span><kbd>SHIFT</kbd> Dash</span><span><kbd>ESC</kbd> Pause</span></div>
+      <div class="touch-controls" aria-label="Touch controls"><div class="direction-pad"><button type="button" data-move="up" aria-label="Move up">↑</button><button type="button" data-move="left" aria-label="Move left">←</button><button type="button" data-move="down" aria-label="Move down">↓</button><button type="button" data-move="right" aria-label="Move right">→</button></div><div class="touch-actions"><button id="touch-dash" type="button">Dash</button><button id="touch-strike" type="button">Strike</button></div></div>
+    </div>
+
+    <dialog id="guide" class="guide">
+      <div class="guide-header"><div><p class="eyebrow">EXPEDITION MANUAL</p><h2>Field guide</h2></div><button id="close-guide" class="utility" type="button" aria-label="Close field guide">✕</button></div>
+      <p>Attack anywhere in the music. A hit near the beat deals bonus damage and builds your streak. Space aims at the nearest enemy. Dashing briefly protects you.</p>
+      <dl>
+        <dt>Canopy tanks</dt><dd>Ancient trees swing heavy limbs. Dash out of the marked circle.</dd>
+        <dt>Ground-cover swarms</dt><dd>Lily pads and other low-growing plants close distance in groups.</dd>
+        <dt>Fruit spawners</dt><dd>Fruiting bodies keep the swarm supplied with seedlings.</dd>
+        <dt>Replenishing vegetables</dt><dd>Root crops restore nearby plants and regrow their own tissue.</dd>
+        <dt>Ranged stalks</dt><dd>Stalks fire spores after a short windup. Keep moving.</dd>
+      </dl>
+      <p>After each region, fit a new barrel, core, or grip. Parts in different slots combine. A new part replaces the current part in its slot.</p>
+      <p class="muted-text" id="guide-route"></p>
+    </dialog>
+  </main>
+  <noscript>Turn on JavaScript to play Ginkgo Biloba.</noscript>
+</body>
+</html>

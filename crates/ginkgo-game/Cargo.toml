@@ -1,0 +1,12 @@
+[package]
+name = "ginkgo-game"
+description = "Ginkgo Biloba combat rules and headless mechanics trial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+engine-2d.workspace = true
+engine-core.workspace = true
+engine-rhythm.workspace = true

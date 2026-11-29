@@ -1,0 +1,60 @@
+{
+  "format_version": 1,
+  "name": "Swamp Test Room",
+  "objects": [
+    {
+      "id": "clearing",
+      "name": "Clearing"
+    },
+    {
+      "id": "game-camera",
+      "name": "Game Camera",
+      "parent": "clearing",
+      "components": {
+        "engine.camera_2d": {
+          "zoom": 1.0
+        }
+      }
+    },
+    {
+      "id": "player-spawn",
+      "name": "Player Spawn",
+      "parent": "clearing",
+      "transform": {
+        "position": [-4.0, 0.0]
+      },
+      "components": {
+        "ginkgo.player_spawn": {}
+      }
+    },
+    {
+      "id": "cypress",
+      "name": "Cypress Tank",
+      "parent": "clearing",
+      "transform": {
+        "position": [3.0, 0.0]
+      },
+      "components": {
+        "engine.box_collider_2d": {
+          "size": [2.0, 2.0]
+        },
+        "ginkgo.cypress": {
+          "windup_ms": 350
+        }
+      }
+    },
+    {
+      "id": "north-wall",
+      "name": "North Wall",
+      "parent": "clearing",
+      "transform": {
+        "position": [0.0, -5.0]
+      },
+      "components": {
+        "engine.box_collider_2d": {
+          "size": [14.0, 1.0]
+        }
+      }
+    }
+  ]
+}

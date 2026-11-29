@@ -1,0 +1,11 @@
+[package]
+name = "engine-audio"
+description = "Native sample playback with a shared estimate of the audible position"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+cpal = "0.18.2"
+engine-rhythm.workspace = true
