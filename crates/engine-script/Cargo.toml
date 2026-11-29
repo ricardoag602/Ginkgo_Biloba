@@ -1,0 +1,17 @@
+[package]
+name = "engine-script"
+description = "External behavior scripts attached to scene objects"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+engine-scene.workspace = true
+rhai = { version = "1.27", features = ["serde", "no_module"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

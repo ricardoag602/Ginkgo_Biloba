@@ -1,11 +1,16 @@
 use std::collections::HashMap;
 
 use crate::{
-    BOX_COLLIDER_2D_COMPONENT, BoxCollider2D, CAMERA_2D_COMPONENT, Camera2D, SceneError,
-    SceneObject,
+    BOX_COLLIDER_2D_COMPONENT, BoxCollider2D, CAMERA_2D_COMPONENT, Camera2D, SHAPE_2D_COMPONENT,
+    SceneError, SceneObject, Shape2D,
 };
 
-pub(crate) fn validate_objects(objects: &[SceneObject]) -> Result<(), SceneError> {
+pub(crate) struct Hierarchy {
+    pub parents: Vec<Option<usize>>,
+    pub parent_first: Vec<usize>,
+}
+
+pub(crate) fn validate_objects(objects: &[SceneObject]) -> Result<Hierarchy, SceneError> {
     let mut by_id = HashMap::with_capacity(objects.len());
     for (index, object) in objects.iter().enumerate() {
         if object.id.trim().is_empty() {
@@ -40,7 +45,11 @@ pub(crate) fn validate_objects(objects: &[SceneObject]) -> Result<(), SceneError
         })
         .collect::<Result<_, _>>()?;
 
-    validate_hierarchy(objects, &parents)
+    let parent_first = parent_first_order(objects, &parents)?;
+    Ok(Hierarchy {
+        parents,
+        parent_first,
+    })
 }
 
 fn validate_object_data(object: &SceneObject) -> Result<(), SceneError> {
@@ -72,6 +81,14 @@ fn validate_object_data(object: &SceneObject) -> Result<(), SceneError> {
             )));
         }
     }
+    if let Some(shape) = object.component::<Shape2D>(SHAPE_2D_COMPONENT)? {
+        if !shape.size.into_iter().all(positive_finite) {
+            return Err(SceneError::Invalid(format!(
+                "shape on {} needs a positive, finite width and height",
+                object.id
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -86,12 +103,13 @@ enum Visit {
     Checked,
 }
 
-fn validate_hierarchy(
+fn parent_first_order(
     objects: &[SceneObject],
     parents: &[Option<usize>],
-) -> Result<(), SceneError> {
+) -> Result<Vec<usize>, SceneError> {
     let mut visits = vec![Visit::Unseen; parents.len()];
     let mut chain = Vec::new();
+    let mut order = Vec::with_capacity(parents.len());
     for start in 0..parents.len() {
         let mut next = Some(start);
         while let Some(index) = next {
@@ -110,9 +128,10 @@ fn validate_hierarchy(
                 }
             }
         }
-        for index in chain.drain(..) {
+        for index in chain.drain(..).rev() {
             visits[index] = Visit::Checked;
+            order.push(index);
         }
     }
-    Ok(())
+    Ok(order)
 }

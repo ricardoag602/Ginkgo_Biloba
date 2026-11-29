@@ -7,6 +7,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use engine_2d::Affine2;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -16,6 +17,7 @@ use thiserror::Error;
 pub const SCENE_FORMAT_VERSION: u32 = 1;
 pub const CAMERA_2D_COMPONENT: &str = "engine.camera_2d";
 pub const BOX_COLLIDER_2D_COMPONENT: &str = "engine.box_collider_2d";
+pub const SHAPE_2D_COMPONENT: &str = "engine.shape_2d";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,6 +69,35 @@ pub struct Camera2D {
 pub struct BoxCollider2D {
     /// Full width and height of a box centered at the object's origin.
     pub size: [f32; 2],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShapeKind {
+    Rectangle,
+    Ellipse,
+    Diamond,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shape2D {
+    pub kind: ShapeKind,
+    /// Full width and height, centered on the object's origin.
+    pub size: [f32; 2],
+    pub color: [u8; 3],
+}
+
+impl Shape2D {
+    /// Tests a point in the object's local coordinates against the visible shape.
+    pub fn contains(self, point: [f64; 2]) -> bool {
+        let x = (point[0] / (f64::from(self.size[0]) * 0.5)).abs();
+        let y = (point[1] / (f64::from(self.size[1]) * 0.5)).abs();
+        match self.kind {
+            ShapeKind::Rectangle => x <= 1.0 && y <= 1.0,
+            ShapeKind::Ellipse => x * x + y * y <= 1.0,
+            ShapeKind::Diamond => x + y <= 1.0,
+        }
+    }
 }
 
 #[derive(Debug, Error)]
@@ -126,6 +157,22 @@ impl Scene {
     /// Validates and writes a complete copy before replacing the scene at the destination.
     pub fn save(&self, path: impl AsRef<Path>) -> Result<(), SceneError> {
         let path = path.as_ref();
+        self.stage_save(path)?
+            .persist(path)
+            .map_err(|error| file_error(path, error.error))?;
+        Ok(())
+    }
+
+    /// Saves a new file and reports an error if the destination already exists.
+    pub fn save_new(&self, path: impl AsRef<Path>) -> Result<(), SceneError> {
+        let path = path.as_ref();
+        self.stage_save(path)?
+            .persist_noclobber(path)
+            .map_err(|error| file_error(path, error.error))?;
+        Ok(())
+    }
+
+    fn stage_save(&self, path: &Path) -> Result<NamedTempFile, SceneError> {
         let text = self.to_json()?;
         let directory = path
             .parent()
@@ -137,10 +184,7 @@ impl Scene {
             .write_all(text.as_bytes())
             .and_then(|()| temporary.as_file().sync_all())
             .map_err(|error| file_error(path, error))?;
-        temporary
-            .persist(path)
-            .map_err(|error| file_error(path, error.error))?;
-        Ok(())
+        Ok(temporary)
     }
 
     pub fn to_json(&self) -> Result<String, SceneError> {
@@ -151,6 +195,34 @@ impl Scene {
     }
 
     pub fn validate(&self) -> Result<(), SceneError> {
+        self.hierarchy().map(|_| ())
+    }
+
+    /// Resolves parent-relative transforms into world space, in object array order.
+    pub fn world_transforms(&self) -> Result<Vec<Affine2>, SceneError> {
+        let hierarchy = self.hierarchy()?;
+        let mut world = vec![Affine2::IDENTITY; self.objects.len()];
+        for index in hierarchy.parent_first {
+            let object = &self.objects[index];
+            let local = Affine2::from_trs(
+                object.transform.position.map(f64::from),
+                f64::from(object.transform.rotation_degrees).to_radians(),
+                object.transform.scale.map(f64::from),
+            );
+            let transform =
+                hierarchy.parents[index].map_or(local, |parent| world[parent].compose(local));
+            if !transform.is_finite() {
+                return Err(SceneError::Invalid(format!(
+                    "object {} has a non-finite world transform",
+                    object.id
+                )));
+            }
+            world[index] = transform;
+        }
+        Ok(world)
+    }
+
+    fn hierarchy(&self) -> Result<validation::Hierarchy, SceneError> {
         if self.format_version != SCENE_FORMAT_VERSION {
             return Err(SceneError::UnsupportedVersion(self.format_version));
         }

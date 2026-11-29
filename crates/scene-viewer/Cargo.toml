@@ -1,0 +1,18 @@
+[package]
+name = "scene-viewer"
+description = "Native 2D scene editor and game camera preview"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+engine-2d.workspace = true
+engine-scene.workspace = true
+font8x8 = "0.3.1"
+serde_json = "1"
+softbuffer = "0.4.8"
+winit = "0.30.13"
+
+[dev-dependencies]
+tempfile = "3"

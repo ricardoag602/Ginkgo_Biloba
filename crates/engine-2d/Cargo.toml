@@ -1,6 +1,6 @@
 [package]
 name = "engine-2d"
-description = "Shared collision geometry for the 2D engine"
+description = "Transforms, cameras, and collision geometry for the 2D engine"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

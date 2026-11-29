@@ -1,4 +1,8 @@
-//! Geometry used by the engine's 2D simulation.
+//! Geometry and camera projection for the 2D engine.
+
+mod transform;
+
+pub use transform::{Affine2, CameraProjection};
 
 /// An axis-aligned bounding box in world coordinates. Its boundary is inclusive.
 #[derive(Clone, Copy, Debug, PartialEq)]
