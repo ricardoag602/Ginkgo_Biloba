@@ -1,8 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{
-    BOX_COLLIDER_2D_COMPONENT, BoxCollider2D, CAMERA_2D_COMPONENT, Camera2D, SHAPE_2D_COMPONENT,
-    SceneError, SceneObject, Shape2D,
+    ARRIVAL_2D_COMPONENT, Arrival2D, BOX_COLLIDER_2D_COMPONENT, BUILTIN_LAYERS, BoxCollider2D,
+    CAMERA_2D_COMPONENT, Camera2D, DOORWAY_2D_COMPONENT, Doorway2D, RENDER_LAYER_2D_COMPONENT,
+    RenderLayerDefinition, SHAPE_2D_COMPONENT, SceneError, SceneObject, Shape2D,
 };
 
 pub(crate) struct Hierarchy {
@@ -10,7 +11,47 @@ pub(crate) struct Hierarchy {
     pub parent_first: Vec<usize>,
 }
 
-pub(crate) fn validate_objects(objects: &[SceneObject]) -> Result<Hierarchy, SceneError> {
+pub(crate) fn validate_render_layers(
+    layers: &[RenderLayerDefinition],
+) -> Result<HashSet<&str>, SceneError> {
+    let mut ids = HashSet::with_capacity(layers.len());
+    let mut names = HashSet::with_capacity(layers.len());
+    for layer in layers {
+        if layer.id.trim().is_empty()
+            || layer.name.trim().is_empty()
+            || layer.name.chars().any(char::is_control)
+        {
+            return Err(SceneError::Invalid(
+                "Each render layer needs an ID and a display name".into(),
+            ));
+        }
+        if !ids.insert(layer.id.as_str()) {
+            return Err(SceneError::Invalid(format!(
+                "Duplicate render layer ID {}",
+                layer.id
+            )));
+        }
+        if !names.insert(layer.name.trim().to_lowercase()) {
+            return Err(SceneError::Invalid(format!(
+                "A render layer named {} already exists",
+                layer.name
+            )));
+        }
+    }
+    for (id, _) in BUILTIN_LAYERS {
+        if !ids.contains(id) {
+            return Err(SceneError::Invalid(format!(
+                "Missing built-in render layer {id}"
+            )));
+        }
+    }
+    Ok(ids)
+}
+
+pub(crate) fn validate_objects(
+    objects: &[SceneObject],
+    layer_ids: &HashSet<&str>,
+) -> Result<Hierarchy, SceneError> {
     let mut by_id = HashMap::with_capacity(objects.len());
     for (index, object) in objects.iter().enumerate() {
         if object.id.trim().is_empty() {
@@ -25,6 +66,15 @@ pub(crate) fn validate_objects(objects: &[SceneObject]) -> Result<Hierarchy, Sce
             )));
         }
         validate_object_data(object)?;
+        if object.components.contains_key(RENDER_LAYER_2D_COMPONENT) {
+            let layer = object.render_layer()?.layer;
+            if !layer_ids.contains(layer.as_str()) {
+                return Err(SceneError::Invalid(format!(
+                    "object {} references unknown render layer {layer}",
+                    object.id
+                )));
+            }
+        }
     }
 
     let parents: Vec<Option<usize>> = objects
@@ -73,7 +123,8 @@ fn validate_object_data(object: &SceneObject) -> Result<(), SceneError> {
             )));
         }
     }
-    if let Some(collider) = object.component::<BoxCollider2D>(BOX_COLLIDER_2D_COMPONENT)? {
+    let collider = object.component::<BoxCollider2D>(BOX_COLLIDER_2D_COMPONENT)?;
+    if let Some(collider) = collider {
         if !collider.size.into_iter().all(positive_finite) {
             return Err(SceneError::Invalid(format!(
                 "box collider on {} needs a positive, finite width and height",
@@ -81,6 +132,18 @@ fn validate_object_data(object: &SceneObject) -> Result<(), SceneError> {
             )));
         }
     }
+    if let Some(doorway) = object.component::<Doorway2D>(DOORWAY_2D_COMPONENT)? {
+        if collider.is_none_or(|collider| collider.solid) {
+            return Err(SceneError::Invalid(format!(
+                "Doorway {} needs a passable box collider.",
+                object.id
+            )));
+        }
+        if let Some(destination) = doorway.destination {
+            destination.validate()?;
+        }
+    }
+    object.component::<Arrival2D>(ARRIVAL_2D_COMPONENT)?;
     if let Some(shape) = object.component::<Shape2D>(SHAPE_2D_COMPONENT)? {
         if !shape.size.into_iter().all(positive_finite) {
             return Err(SceneError::Invalid(format!(

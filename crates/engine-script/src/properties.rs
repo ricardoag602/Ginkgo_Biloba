@@ -5,14 +5,14 @@ use serde_json::Value;
 use crate::ScriptError;
 
 #[derive(Deserialize)]
-pub(crate) struct Property {
-    kind: PropertyKind,
+pub struct Property {
+    pub kind: PropertyKind,
     pub default: Value,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum PropertyKind {
+pub enum PropertyKind {
     Number,
     Integer,
     Vec2,
@@ -21,7 +21,41 @@ enum PropertyKind {
 }
 
 impl Property {
-    pub fn convert(&self, name: &str, value: &Value) -> Result<Dynamic, ScriptError> {
+    /// Parses the text editor's representation and applies the runtime's property checks.
+    pub fn parse_text(&self, name: &str, text: &str) -> Result<Value, ScriptError> {
+        let text = text.trim();
+        let invalid = |reason: &str| ScriptError::Invalid(format!("property {name:?} {reason}"));
+        let float = |text: &str| {
+            text.trim()
+                .parse::<f64>()
+                .ok()
+                .and_then(serde_json::Number::from_f64)
+                .map(Value::Number)
+        };
+        let value = match self.kind {
+            PropertyKind::Number => float(text).ok_or_else(|| invalid("needs a finite number"))?,
+            PropertyKind::Integer => Value::from(
+                text.parse::<i64>()
+                    .map_err(|_| invalid("needs an integer"))?,
+            ),
+            PropertyKind::Vec2 => {
+                let text = text
+                    .strip_prefix('[')
+                    .and_then(|value| value.strip_suffix(']'))
+                    .unwrap_or(text);
+                let [x, y] = text
+                    .split_once(',')
+                    .and_then(|(x, y)| Some([float(x)?, float(y)?]))
+                    .ok_or_else(|| invalid("needs two finite numbers separated by a comma"))?;
+                Value::Array(vec![x, y])
+            }
+            PropertyKind::Texture | PropertyKind::Sound => Value::from(text.replace('\\', "/")),
+        };
+        let _ = self.convert(name, &value)?;
+        Ok(value)
+    }
+
+    pub(crate) fn convert(&self, name: &str, value: &Value) -> Result<Dynamic, ScriptError> {
         let invalid = |reason: &str| ScriptError::Invalid(format!("property {name:?} {reason}"));
         match self.kind {
             PropertyKind::Number => number(value)

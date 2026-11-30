@@ -1,9 +1,21 @@
-//! The first combat experiment for Ginkgo Biloba.
+//! Ginkgo Biloba game rules and runtime.
+
+pub mod encounter;
+pub mod melee;
+pub mod play;
+mod rooms;
+mod world_collision;
 
 use std::time::Duration;
 
 use engine_2d::Aabb;
 use engine_rhythm::{BeatGrid, BeatMatch, TimingGrade, TimingWindows};
+use engine_scene::ObjectReference;
+
+pub const PREFAB_REFERENCES: &[ObjectReference<'static>] = &[ObjectReference {
+    component: encounter::CYPRESS_COMPONENT,
+    path: "/attack_hitbox",
+}];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CombatMode {

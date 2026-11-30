@@ -1,4 +1,3 @@
-mod click;
 mod view;
 
 use std::error::Error;
@@ -6,8 +5,8 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use click::ClickTrack;
 use engine_audio::AudioOutput;
+use engine_audio::click::ClickTrack;
 use engine_rhythm::{BeatGrid, TimingWindows};
 use softbuffer::{Context, Surface};
 use view::{Frame, PlaybackView, Tap};

@@ -1,7 +1,10 @@
 //! Geometry and camera projection for the 2D engine.
 
+mod texture;
 mod transform;
+mod world_collision;
 
+pub use texture::Texture2D;
 pub use transform::{Affine2, CameraProjection};
 
 /// An axis-aligned bounding box in world coordinates. Its boundary is inclusive.
@@ -18,6 +21,49 @@ impl Aabb {
             .zip(max)
             .all(|(low, high)| low.is_finite() && high.is_finite() && low <= high)
             .then_some(Self { min, max })
+    }
+
+    /// Builds a world-aligned box around a transformed rectangle centered at its local origin.
+    pub fn from_local_box(size: [f32; 2], local_to_world: Affine2) -> Option<Self> {
+        if !size
+            .into_iter()
+            .all(|value| value.is_finite() && value > 0.0)
+        {
+            return None;
+        }
+        local_to_world.inverse()?;
+        let [half_width, half_height] = size.map(|value| f64::from(value) * 0.5);
+        let corners = [
+            [-half_width, -half_height],
+            [half_width, -half_height],
+            [half_width, half_height],
+            [-half_width, half_height],
+        ];
+        let mut min = [f32::INFINITY; 2];
+        let mut max = [f32::NEG_INFINITY; 2];
+        for corner in corners {
+            let point = local_to_world
+                .transform_point(corner)
+                .map(|value| value as f32);
+            if !point.into_iter().all(f32::is_finite) {
+                return None;
+            }
+            for axis in 0..2 {
+                min[axis] = min[axis].min(point[axis]);
+                max[axis] = max[axis].max(point[axis]);
+            }
+        }
+        Self::new(min, max)
+    }
+
+    pub fn corners(self) -> [[f32; 2]; 4] {
+        let [left, top] = self.min;
+        let [right, bottom] = self.max;
+        [[left, top], [right, top], [right, bottom], [left, bottom]]
+    }
+
+    pub fn overlaps(self, other: Self) -> bool {
+        (0..2).all(|axis| self.min[axis] <= other.max[axis] && other.min[axis] <= self.max[axis])
     }
 
     /// Checks the entire path between two positions, including its endpoints.

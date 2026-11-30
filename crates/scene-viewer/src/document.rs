@@ -1,16 +1,25 @@
 use std::collections::HashMap;
 use std::path::Path;
+use std::rc::Rc;
 
-use engine_2d::{Affine2, CameraProjection};
+use engine_2d::{Aabb, Affine2, CameraProjection, Texture2D};
 use engine_scene::{
-    CAMERA_2D_COMPONENT, Camera2D, SHAPE_2D_COMPONENT, Scene, SceneError, SceneObject, Shape2D,
+    ARRIVAL_2D_COMPONENT, BOX_COLLIDER_2D_COMPONENT, BoxCollider2D, CAMERA_2D_COMPONENT, Camera2D,
+    DOORWAY_2D_COMPONENT, SHAPE_2D_COMPONENT, Scene, SceneError, SceneObject, Shape2D,
 };
+
+use crate::textures::Textures;
+use crate::tile_image::TileImage;
 
 pub struct Document {
     pub scene: Scene,
     pub shapes: Vec<PlacedShape>,
     pub hierarchy: Vec<HierarchyRow>,
-    game_camera: Option<(Affine2, f64)>,
+    pub terrain_images: Vec<Option<TileImage>>,
+    poses: Vec<Affine2>,
+    shape_indices: Vec<Option<usize>>,
+    game_cameras: Vec<(usize, f64)>,
+    layer_indices: HashMap<String, usize>,
 }
 
 pub struct HierarchyRow {
@@ -18,17 +27,48 @@ pub struct HierarchyRow {
     pub depth: usize,
 }
 
+pub enum RoomGuide {
+    Doorway(Aabb),
+    Arrival([f64; 2]),
+}
+
 pub struct PlacedShape {
     pub object_index: usize,
     pub shape: Shape2D,
     pub local_to_world: Affine2,
-    world_to_local: Affine2,
+    world_to_local: Option<Affine2>,
+    layer_index: usize,
+    draw_order: i32,
+    pub texture: Option<Rc<Texture2D>>,
 }
 
 impl PlacedShape {
     pub fn contains_world(&self, world_point: [f64; 2]) -> bool {
-        self.shape
-            .contains(self.world_to_local.transform_point(world_point))
+        if let Some(texture) = &self.texture {
+            return self
+                .world_to_uv()
+                .and_then(|uv| texture.sample(uv.transform_point(world_point)))
+                .is_some_and(|texel| texel[3] != 0);
+        }
+        self.contains_shape(world_point)
+    }
+
+    pub fn contains_shape(&self, world_point: [f64; 2]) -> bool {
+        self.world_to_local
+            .is_some_and(|inverse| self.shape.contains(inverse.transform_point(world_point)))
+    }
+
+    pub fn world_to_uv(&self) -> Option<Affine2> {
+        let local_to_uv = Affine2::from_trs(
+            [0.5; 2],
+            0.0,
+            self.shape.size.map(|side| 1.0 / f64::from(side)),
+        );
+        Some(local_to_uv.compose(self.world_to_local?))
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.world_to_local.is_some()
     }
 }
 
@@ -39,50 +79,230 @@ impl Document {
 
     pub fn from_scene(scene: Scene) -> Result<Self, SceneError> {
         let transforms = scene.world_transforms()?;
+        Self::from_resolved_scene(scene, transforms, |_| 0)
+    }
+
+    pub fn from_resolved_scene(
+        scene: Scene,
+        poses: Vec<Affine2>,
+        order_offset: impl FnMut(usize) -> i32,
+    ) -> Result<Self, SceneError> {
+        if poses.len() != scene.objects.len() {
+            return Err(SceneError::Invalid(
+                "viewport poses do not match scene objects".into(),
+            ));
+        }
         let mut shapes = Vec::new();
-        let mut game_camera = None;
-        for (index, (object, local_to_world)) in scene.objects.iter().zip(transforms).enumerate() {
-            let Some(world_to_local) = local_to_world.inverse() else {
-                continue; // A zero-area transform cannot produce a visible shape.
-            };
-            if game_camera.is_none() {
-                game_camera = object
-                    .component::<Camera2D>(CAMERA_2D_COMPONENT)?
-                    .map(|camera| (local_to_world, f64::from(camera.zoom)));
+        let shape_indices = vec![None; scene.objects.len()];
+        let mut game_cameras = Vec::new();
+        let layer_indices: HashMap<_, _> = scene
+            .render_layers
+            .iter()
+            .enumerate()
+            .map(|(index, layer)| (layer.id.clone(), index))
+            .collect();
+        for (index, (object, &local_to_world)) in scene.objects.iter().zip(&poses).enumerate() {
+            if let Some(camera) = object.component::<Camera2D>(CAMERA_2D_COMPONENT)? {
+                game_cameras.push((index, f64::from(camera.zoom)));
             }
             if let Some(shape) = object.component::<Shape2D>(SHAPE_2D_COMPONENT)? {
-                shapes.push(PlacedShape {
-                    object_index: index,
+                shapes.push(place_shape(
+                    index,
+                    object,
                     shape,
                     local_to_world,
-                    world_to_local,
-                });
+                    &layer_indices,
+                )?);
             }
         }
         let hierarchy = hierarchy_rows(&scene);
-        Ok(Self {
+        let mut document = Self {
             scene,
             shapes,
             hierarchy,
-            game_camera,
-        })
+            terrain_images: Vec::new(),
+            poses,
+            shape_indices,
+            game_cameras,
+            layer_indices,
+        };
+        document.sort_shapes(order_offset);
+        Ok(document)
+    }
+
+    pub fn sync_geometry(
+        &mut self,
+        scene: &Scene,
+        poses: &[Affine2],
+        transformed: &[usize],
+        resized: &[usize],
+    ) -> Result<bool, SceneError> {
+        for &index in transformed {
+            let pose = poses[index];
+            self.poses[index] = pose;
+            self.scene.objects[index].transform = scene.objects[index].transform;
+            if let Some(placed) = self.shape_indices[index] {
+                let shape = &mut self.shapes[placed];
+                shape.local_to_world = pose;
+                shape.world_to_local = pose.inverse();
+            }
+        }
+        let mut added = false;
+        for &index in resized {
+            let object = &scene.objects[index];
+            let component = object
+                .component::<Shape2D>(SHAPE_2D_COMPONENT)?
+                .ok_or_else(|| {
+                    SceneError::Invalid(format!("object {} has no shape to resize", object.id))
+                })?;
+            if let Some(placed) = self.shape_indices[index] {
+                self.shapes[placed].shape = component;
+            } else {
+                let shape =
+                    place_shape(index, object, component, poses[index], &self.layer_indices)?;
+                self.shape_indices[index] = Some(self.shapes.len());
+                self.shapes.push(shape);
+                added = true;
+            }
+            self.scene.objects[index].components.insert(
+                SHAPE_2D_COMPONENT.to_owned(),
+                object.components[SHAPE_2D_COMPONENT].clone(),
+            );
+        }
+        Ok(added)
+    }
+
+    pub fn set_texture(&mut self, index: usize, texture: Option<Rc<Texture2D>>) {
+        if let Some(placed) = self.shape_indices[index] {
+            self.shapes[placed].texture = texture;
+        }
+    }
+
+    pub fn load_terrain_images(&mut self, textures: &mut Textures) {
+        self.terrain_images = self
+            .scene
+            .terrain
+            .palette
+            .iter()
+            .map(|tile| {
+                tile.sprite
+                    .as_ref()
+                    .and_then(|sprite| textures.tile(sprite))
+            })
+            .collect();
+    }
+
+    pub fn tile_image(&self, index: usize) -> Option<&TileImage> {
+        self.terrain_images.get(index)?.as_ref()
+    }
+
+    pub fn sort_shapes(&mut self, mut order_offset: impl FnMut(usize) -> i32) {
+        self.shapes.sort_unstable_by_key(|shape| {
+            let order = i64::from(shape.draw_order) + i64::from(order_offset(shape.object_index));
+            (shape.layer_index, order, shape.object_index)
+        });
+        for (index, shape) in self.shapes.iter().enumerate() {
+            self.shape_indices[shape.object_index] = Some(index);
+        }
+    }
+
+    pub fn collider(&self, id: &str) -> Option<Aabb> {
+        let index = self
+            .scene
+            .objects
+            .iter()
+            .position(|object| object.id == id)?;
+        self.box_bounds(index)
+    }
+
+    fn box_bounds(&self, index: usize) -> Option<Aabb> {
+        let collider = self.scene.objects[index]
+            .component::<BoxCollider2D>(BOX_COLLIDER_2D_COMPONENT)
+            .ok()??;
+        Aabb::from_local_box(collider.size, self.poses[index])
+    }
+
+    pub fn room_guides(&self) -> impl Iterator<Item = (&SceneObject, RoomGuide)> {
+        self.scene
+            .objects
+            .iter()
+            .enumerate()
+            .filter_map(|(index, object)| {
+                if object.components.contains_key(DOORWAY_2D_COMPONENT) {
+                    self.box_bounds(index)
+                        .map(|bounds| (object, RoomGuide::Doorway(bounds)))
+                } else if object.components.contains_key(ARRIVAL_2D_COMPONENT) {
+                    Some((
+                        object,
+                        RoomGuide::Arrival(self.poses[index].transform_point([0.0; 2])),
+                    ))
+                } else {
+                    None
+                }
+            })
     }
 
     pub fn game_projection(&self, size: [u32; 2]) -> Option<CameraProjection> {
-        let (camera_pose, zoom) = self.game_camera?;
-        CameraProjection::new(camera_pose, size, base_scale(size) * zoom)
+        let (pose, zoom) = self
+            .game_cameras
+            .iter()
+            .map(|&(index, zoom)| (self.poses[index], zoom))
+            .find(|(pose, _)| pose.inverse().is_some())?;
+        CameraProjection::new(pose, size, base_scale(size) * zoom)
     }
 
     /// Traverses the draw order from front to back to select the visible object.
     pub fn pick(&self, projection: CameraProjection, pixel: [f64; 2]) -> Option<&SceneObject> {
         let world = projection.screen_to_world(pixel);
-        let shape = self
+        if let Some(shape) = self
             .shapes
             .iter()
             .rev()
-            .find(|shape| shape.contains_world(world))?;
-        Some(&self.scene.objects[shape.object_index])
+            .find(|shape| shape.contains_world(world))
+        {
+            return Some(&self.scene.objects[shape.object_index]);
+        }
+        self.room_guides().find_map(|(object, guide)| {
+            let hit = match guide {
+                RoomGuide::Doorway(bounds) => {
+                    let [min, _, max, _] = bounds.corners();
+                    (0..2).all(|axis| {
+                        (f64::from(min[axis])..=f64::from(max[axis])).contains(&world[axis])
+                    })
+                }
+                RoomGuide::Arrival(world) => {
+                    let center = projection.world_to_screen(world);
+                    (center[0] - pixel[0]).hypot(center[1] - pixel[1]) <= 8.0
+                }
+            };
+            hit.then_some(object)
+        })
     }
+}
+
+fn place_shape(
+    object_index: usize,
+    object: &SceneObject,
+    shape: Shape2D,
+    local_to_world: Affine2,
+    layer_indices: &HashMap<String, usize>,
+) -> Result<PlacedShape, SceneError> {
+    let placement = object.render_layer()?;
+    let layer_index = *layer_indices.get(&placement.layer).ok_or_else(|| {
+        SceneError::Invalid(format!(
+            "object {} references unknown render layer {}",
+            object.id, placement.layer
+        ))
+    })?;
+    Ok(PlacedShape {
+        object_index,
+        shape,
+        local_to_world,
+        world_to_local: local_to_world.inverse(),
+        layer_index,
+        draw_order: placement.order,
+        texture: None,
+    })
 }
 
 fn hierarchy_rows(scene: &Scene) -> Vec<HierarchyRow> {
@@ -162,8 +382,60 @@ fn base_scale([width, height]: [u32; 2]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use engine_scene::{BACKGROUND_LAYER, FOREGROUND_LAYER, RENDER_LAYER_2D_COMPONENT};
 
     const SWAMP: &str = include_str!("../../../scenes/swamp-test.scene.json");
+
+    #[test]
+    fn layer_sorting_uses_order_within_each_layer_even_at_script_offset_limits() {
+        let mut scene = Scene::from_json(SWAMP).unwrap();
+        let mut foreground = scene.object("cypress").unwrap().clone();
+        foreground.id = "reeds".into();
+        foreground.components.insert(
+            RENDER_LAYER_2D_COMPONENT.into(),
+            serde_json::json!({"layer":"foreground", "order": i32::MIN}),
+        );
+        scene.objects.insert(0, foreground);
+        let mut background = scene.object("cypress").unwrap().clone();
+        background.id = "grass".into();
+        background.components.insert(
+            RENDER_LAYER_2D_COMPONENT.into(),
+            serde_json::json!({"layer":"background", "order": i32::MAX}),
+        );
+        scene.objects.push(background);
+        let mut rock = scene.object("cypress").unwrap().clone();
+        rock.id = "rock".into();
+        rock.components.insert(
+            RENDER_LAYER_2D_COMPONENT.into(),
+            serde_json::json!({"layer":"gameplay", "order": -1}),
+        );
+        scene.objects.push(rock);
+
+        let mut document = Document::from_scene(scene).unwrap();
+        let projection = SceneCamera::default().projection([800, 540]).unwrap();
+        let point = projection.world_to_screen([3.0, 0.0]);
+        assert_eq!(document.pick(projection, point).unwrap().id, "reeds");
+        let indices = document
+            .scene
+            .objects
+            .iter()
+            .map(|object| object.render_layer().unwrap().layer)
+            .collect::<Vec<_>>();
+        document.sort_shapes(|index| match indices[index].as_str() {
+            BACKGROUND_LAYER => i32::MAX,
+            FOREGROUND_LAYER => i32::MIN,
+            _ => 0,
+        });
+        assert_eq!(document.pick(projection, point).unwrap().id, "reeds");
+        let visible = document
+            .shapes
+            .iter()
+            .rev()
+            .filter(|shape| shape.contains_world([3.0, 0.0]))
+            .map(|shape| document.scene.objects[shape.object_index].id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(visible, ["reeds", "cypress", "rock", "grass"]);
+    }
 
     #[test]
     fn resolves_and_picks_a_moved_scene_object_after_parent_transform_pan_and_zoom() {

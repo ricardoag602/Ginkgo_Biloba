@@ -23,3 +23,5 @@ engine-audio = { path = "crates/engine-audio" }
 engine-core = { path = "crates/engine-core" }
 engine-rhythm = { path = "crates/engine-rhythm" }
 engine-scene = { path = "crates/engine-scene" }
+engine-script = { path = "crates/engine-script" }
+png = "0.18.1"

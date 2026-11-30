@@ -1,6 +1,6 @@
 [package]
 name = "scene-viewer"
-description = "Native 2D scene editor and game camera preview"
+description = "Native 2D scene editor and playtest window"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,11 +8,17 @@ publish = false
 
 [dependencies]
 engine-2d.workspace = true
+engine-audio.workspace = true
+engine-core.workspace = true
+engine-rhythm.workspace = true
 engine-scene.workspace = true
+engine-script.workspace = true
 font8x8 = "0.3.1"
+ginkgo-game = { path = "../ginkgo-game" }
 serde_json = "1"
 softbuffer = "0.4.8"
+tempfile = "3"
 winit = "0.30.13"
 
 [dev-dependencies]
-tempfile = "3"
+png.workspace = true

@@ -9,3 +9,4 @@ publish = false
 [dependencies]
 cpal = "0.18.2"
 engine-rhythm.workspace = true
+hound = "3.5.1"

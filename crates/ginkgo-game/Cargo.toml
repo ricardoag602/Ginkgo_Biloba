@@ -1,6 +1,6 @@
 [package]
 name = "ginkgo-game"
-description = "Ginkgo Biloba combat rules and headless mechanics trial"
+description = "Ginkgo Biloba play session and headless combat trial"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,3 +10,7 @@ publish = false
 engine-2d.workspace = true
 engine-core.workspace = true
 engine-rhythm.workspace = true
+engine-scene.workspace = true
+engine-script.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

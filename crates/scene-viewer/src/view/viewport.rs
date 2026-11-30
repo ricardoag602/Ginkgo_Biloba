@@ -1,6 +1,7 @@
-use engine_2d::CameraProjection;
+use engine_2d::{Aabb, CameraProjection};
 
-use crate::document::{Document, PlacedShape};
+use crate::document::{Document, PlacedShape, RoomGuide};
+use crate::prefabs::PlacementPreview;
 
 use super::Mode;
 use super::ui::{Canvas, Theme};
@@ -26,6 +27,12 @@ pub fn draw(
         return;
     };
 
+    super::terrain::draw_map(
+        canvas,
+        projection,
+        &document.scene.terrain,
+        &document.terrain_images,
+    );
     if mode == Mode::Scene {
         draw_grid(canvas, projection, theme);
     }
@@ -46,6 +53,68 @@ pub fn draw(
             theme.accent,
         );
     }
+    if mode == Mode::Scene {
+        if let Some(bounds) = selected_id.and_then(|id| document.collider(id)) {
+            draw_bounds(canvas, projection, bounds, scale, theme.accent);
+        }
+        for (object, guide) in document.room_guides() {
+            let ink = if selected_id == Some(object.id.as_str()) {
+                theme.accent
+            } else {
+                theme.success
+            };
+            match guide {
+                RoomGuide::Doorway(bounds) => draw_bounds(canvas, projection, bounds, scale, ink),
+                RoomGuide::Arrival(world) => {
+                    let [x, y] = projection.world_to_screen(world);
+                    let r = f64::from(5 * scale);
+                    let corners = [[x, y - r], [x + r, y], [x, y + r], [x - r, y]];
+                    for (a, b) in corners.into_iter().zip(corners.into_iter().cycle().skip(1)) {
+                        canvas.line(a, b, scale, ink);
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn draw_bounds(
+    canvas: &mut Canvas<'_>,
+    projection: CameraProjection,
+    bounds: Aabb,
+    thickness: i32,
+    color: u32,
+) {
+    let corners = bounds
+        .corners()
+        .map(|point| projection.world_to_screen(point.map(f64::from)));
+    for (start, end) in corners.into_iter().zip(corners.into_iter().cycle().skip(1)) {
+        canvas.line(start, end, thickness, color);
+    }
+}
+
+pub(super) fn draw_placement(
+    canvas: &mut Canvas<'_>,
+    projection: CameraProjection,
+    preview: PlacementPreview<'_>,
+    scale: i32,
+    theme: &Theme,
+) {
+    let Some(position) = preview.position.map(|position| position.map(f64::from)) else {
+        return;
+    };
+    for bounds in preview.bounds {
+        let corners = bounds.corners().map(|[x, y]| {
+            projection.world_to_screen([position[0] + f64::from(x), position[1] + f64::from(y)])
+        });
+        for (start, end) in corners.into_iter().zip(corners.into_iter().cycle().skip(1)) {
+            canvas.line(start, end, scale, theme.success);
+        }
+    }
+    let [x, y] = projection.world_to_screen(position);
+    let radius = f64::from(6 * scale);
+    canvas.line([x - radius, y], [x + radius, y], scale, theme.accent);
+    canvas.line([x, y - radius], [x, y + radius], scale, theme.accent);
 }
 
 fn draw_grid(canvas: &mut Canvas<'_>, projection: CameraProjection, theme: &Theme) {
@@ -89,6 +158,9 @@ fn draw_shape(
     projection: CameraProjection,
     object: &PlacedShape,
 ) -> Option<[i32; 4]> {
+    if !object.is_visible() {
+        return None;
+    }
     let [half_width, half_height] = object.shape.size.map(|size| f64::from(size) * 0.5);
     let corners = [
         [-half_width, -half_height],
@@ -117,12 +189,27 @@ fn draw_shape(
         return None;
     }
 
+    if let Some(texture) = object.texture.as_ref() {
+        let screen_to_uv = object
+            .world_to_uv()?
+            .compose(projection.screen_to_world_transform());
+        for y in top..bottom {
+            for x in left..right {
+                let point = [f64::from(x) + 0.5, f64::from(y) + 0.5];
+                if let Some(texel) = texture.sample(screen_to_uv.transform_point(point)) {
+                    canvas.blend_pixel(x, y, texel);
+                }
+            }
+        }
+        return Some([left, top, right, bottom]);
+    }
+
     let [red, green, blue] = object.shape.color.map(u32::from);
     let color = red << 16 | green << 8 | blue;
     for y in top..bottom {
         for x in left..right {
             let world = projection.screen_to_world([f64::from(x) + 0.5, f64::from(y) + 0.5]);
-            if object.contains_world(world) {
+            if object.contains_shape(world) {
                 canvas.pixel(x, y, color);
             }
         }

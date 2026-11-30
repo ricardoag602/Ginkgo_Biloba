@@ -1,5 +1,8 @@
 //! Native audio output for the engine.
 
+pub mod click;
+pub mod effects;
+
 use std::error::Error;
 use std::io;
 use std::num::NonZeroU32;

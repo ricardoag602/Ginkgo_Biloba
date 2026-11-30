@@ -1,3 +1,5 @@
+//! A metronome generated from the same grid used to judge input.
+
 use std::f32::consts::TAU;
 use std::num::NonZeroU32;
 

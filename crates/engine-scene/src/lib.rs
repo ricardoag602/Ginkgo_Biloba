@@ -1,6 +1,19 @@
 //! Versioned 2D scene data and file I/O.
 
+mod doorway;
+mod prefab;
+mod terrain;
+mod transforms;
 mod validation;
+
+pub use doorway::{
+    ARRIVAL_2D_COMPONENT, Arrival2D, DOORWAY_2D_COMPONENT, Doorway2D, RoomDestination,
+};
+pub use prefab::{ObjectReference, PREFAB_FORMAT_VERSION, Prefab, PrefabPlacement};
+pub use terrain::{
+    CellBounds, MAX_TERRAIN_COORD, SpriteRegion, Terrain, Tile, TileGrid, TileSprite, world_cell,
+};
+pub use transforms::WorldTransforms;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -18,12 +31,24 @@ pub const SCENE_FORMAT_VERSION: u32 = 1;
 pub const CAMERA_2D_COMPONENT: &str = "engine.camera_2d";
 pub const BOX_COLLIDER_2D_COMPONENT: &str = "engine.box_collider_2d";
 pub const SHAPE_2D_COMPONENT: &str = "engine.shape_2d";
+pub const RENDER_LAYER_2D_COMPONENT: &str = "engine.render_layer_2d";
+pub const BACKGROUND_LAYER: &str = "background";
+pub const GAMEPLAY_LAYER: &str = "gameplay";
+pub const FOREGROUND_LAYER: &str = "foreground";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scene {
     format_version: u32,
     pub name: String,
+    /// Draw order from back to front. Older scenes use the three built-in layers.
+    #[serde(
+        default = "default_render_layers",
+        skip_serializing_if = "has_default_render_layers"
+    )]
+    pub render_layers: Vec<RenderLayerDefinition>,
+    #[serde(default, skip_serializing_if = "Terrain::is_default")]
+    pub terrain: Terrain,
     pub objects: Vec<SceneObject>,
 }
 
@@ -69,6 +94,9 @@ pub struct Camera2D {
 pub struct BoxCollider2D {
     /// Full width and height of a box centered at the object's origin.
     pub size: [f32; 2],
+    /// Blocks movement when enabled. Existing hitboxes are passable by default.
+    #[serde(default)]
+    pub solid: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -85,6 +113,53 @@ pub struct Shape2D {
     /// Full width and height, centered on the object's origin.
     pub size: [f32; 2],
     pub color: [u8; 3],
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RenderLayerDefinition {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RenderLayer2D {
+    pub layer: String,
+    /// Higher values draw later within this layer.
+    pub order: i32,
+}
+
+impl Default for RenderLayer2D {
+    fn default() -> Self {
+        Self {
+            layer: GAMEPLAY_LAYER.into(),
+            order: 0,
+        }
+    }
+}
+
+const BUILTIN_LAYERS: [(&str, &str); 3] = [
+    (BACKGROUND_LAYER, "Background"),
+    (GAMEPLAY_LAYER, "Gameplay"),
+    (FOREGROUND_LAYER, "Foreground"),
+];
+
+fn default_render_layers() -> Vec<RenderLayerDefinition> {
+    BUILTIN_LAYERS
+        .into_iter()
+        .map(|(id, name)| RenderLayerDefinition {
+            id: id.into(),
+            name: name.into(),
+        })
+        .collect()
+}
+
+fn has_default_render_layers(layers: &[RenderLayerDefinition]) -> bool {
+    layers.len() == BUILTIN_LAYERS.len()
+        && layers
+            .iter()
+            .zip(BUILTIN_LAYERS)
+            .all(|(layer, (id, name))| layer.id == id && layer.name == name)
 }
 
 impl Shape2D {
@@ -123,6 +198,8 @@ impl Scene {
         Self {
             format_version: SCENE_FORMAT_VERSION,
             name: name.into(),
+            render_layers: default_render_layers(),
+            terrain: Terrain::default(),
             objects: Vec::new(),
         }
     }
@@ -173,18 +250,7 @@ impl Scene {
     }
 
     fn stage_save(&self, path: &Path) -> Result<NamedTempFile, SceneError> {
-        let text = self.to_json()?;
-        let directory = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let mut temporary =
-            NamedTempFile::new_in(directory).map_err(|error| file_error(path, error))?;
-        temporary
-            .write_all(text.as_bytes())
-            .and_then(|()| temporary.as_file().sync_all())
-            .map_err(|error| file_error(path, error))?;
-        Ok(temporary)
+        stage_file(path, &self.to_json()?)
     }
 
     pub fn to_json(&self) -> Result<String, SceneError> {
@@ -195,6 +261,7 @@ impl Scene {
     }
 
     pub fn validate(&self) -> Result<(), SceneError> {
+        self.terrain.validate()?;
         self.hierarchy().map(|_| ())
     }
 
@@ -203,21 +270,10 @@ impl Scene {
         let hierarchy = self.hierarchy()?;
         let mut world = vec![Affine2::IDENTITY; self.objects.len()];
         for index in hierarchy.parent_first {
-            let object = &self.objects[index];
-            let local = Affine2::from_trs(
-                object.transform.position.map(f64::from),
-                f64::from(object.transform.rotation_degrees).to_radians(),
-                object.transform.scale.map(f64::from),
-            );
-            let transform =
-                hierarchy.parents[index].map_or(local, |parent| world[parent].compose(local));
-            if !transform.is_finite() {
-                return Err(SceneError::Invalid(format!(
-                    "object {} has a non-finite world transform",
-                    object.id
-                )));
-            }
-            world[index] = transform;
+            world[index] = transforms::resolve(
+                &self.objects[index],
+                hierarchy.parents[index].map(|parent| world[parent]),
+            )?;
         }
         Ok(world)
     }
@@ -226,7 +282,8 @@ impl Scene {
         if self.format_version != SCENE_FORMAT_VERSION {
             return Err(SceneError::UnsupportedVersion(self.format_version));
         }
-        validation::validate_objects(&self.objects)
+        let layer_ids = validation::validate_render_layers(&self.render_layers)?;
+        validation::validate_objects(&self.objects, &layer_ids)
     }
 
     pub fn object(&self, id: &str) -> Option<&SceneObject> {
@@ -238,7 +295,48 @@ impl Scene {
     }
 }
 
+fn stage_file(path: &Path, text: &str) -> Result<NamedTempFile, SceneError> {
+    let directory = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temporary =
+        NamedTempFile::new_in(directory).map_err(|error| file_error(path, error))?;
+    temporary
+        .write_all(text.as_bytes())
+        .and_then(|()| temporary.as_file().sync_all())
+        .map_err(|error| file_error(path, error))?;
+    Ok(temporary)
+}
+
 impl SceneObject {
+    pub fn render_layer(&self) -> Result<RenderLayer2D, SceneError> {
+        if self
+            .components
+            .get(RENDER_LAYER_2D_COMPONENT)
+            .is_some_and(|value| !value.is_object())
+        {
+            return Err(SceneError::Invalid(format!(
+                "{RENDER_LAYER_2D_COMPONENT} on {} must be an object",
+                self.id
+            )));
+        }
+        Ok(self
+            .component(RENDER_LAYER_2D_COMPONENT)?
+            .unwrap_or_default())
+    }
+
+    pub fn set_render_layer(&mut self, layer: &str) -> Result<(), SceneError> {
+        if self.render_layer()?.layer != layer {
+            let component = self
+                .components
+                .entry(RENDER_LAYER_2D_COMPONENT.into())
+                .or_insert_with(|| Value::Object(Default::default()));
+            component["layer"] = Value::from(layer);
+        }
+        Ok(())
+    }
+
     /// Reads a typed component while keeping its original payload for the next save.
     pub fn component<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>, SceneError> {
         self.components

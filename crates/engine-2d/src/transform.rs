@@ -61,7 +61,7 @@ impl Affine2 {
             .all(f64::is_finite)
     }
 
-    fn transform_vector(self, [x, y]: [f64; 2]) -> [f64; 2] {
+    pub fn transform_vector(self, [x, y]: [f64; 2]) -> [f64; 2] {
         [
             self.x_axis[0] * x + self.y_axis[0] * y,
             self.x_axis[1] * x + self.y_axis[1] * y,
@@ -101,6 +101,14 @@ impl CameraProjection {
 
     pub fn screen_to_world(self, point: [f64; 2]) -> [f64; 2] {
         self.screen_to_world.transform_point(point)
+    }
+
+    pub fn screen_to_world_transform(self) -> Affine2 {
+        self.screen_to_world
+    }
+
+    pub fn world_to_screen_transform(self) -> Affine2 {
+        self.world_to_screen
     }
 }
 

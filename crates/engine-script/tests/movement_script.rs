@@ -13,6 +13,62 @@ fn project_root() -> &'static Path {
 }
 
 #[test]
+fn preparing_an_attachment_checks_for_errors_before_play() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("broken.rhai"), "fn update(").unwrap();
+    let error = ScriptAttachment::from_file(directory.path(), "broken.rhai").unwrap_err();
+    assert!(matches!(
+        error,
+        engine_script::ScriptError::Evaluation {
+            function: "compile",
+            ..
+        }
+    ));
+}
+
+#[test]
+fn schema_parses_editor_values_with_the_runtime_types() {
+    let script = ScriptAttachment::from_file(project_root(), "scripts/move_2d.rhai").unwrap();
+    let schema = script.schema(project_root()).unwrap();
+    assert_eq!(
+        schema["move_speed"]
+            .parse_text("move_speed", "9.5")
+            .unwrap(),
+        json!(9.5)
+    );
+    assert!(
+        schema["move_speed"]
+            .parse_text("move_speed", "NaN")
+            .is_err()
+    );
+    assert_eq!(
+        schema["layer"].parse_text("layer", "-2").unwrap(),
+        json!(-2)
+    );
+    assert!(schema["layer"].parse_text("layer", "2.5").is_err());
+    assert_eq!(
+        schema["size"].parse_text("size", "[2.0, 3.5]").unwrap(),
+        json!([2.0, 3.5])
+    );
+    assert!(schema["size"].parse_text("size", "2, 3, 4").is_err());
+    assert_eq!(
+        schema["texture"]
+            .parse_text("texture", r"assets\player.png")
+            .unwrap(),
+        json!("assets/player.png")
+    );
+    assert!(
+        schema["texture"]
+            .parse_text("texture", "../player.png")
+            .is_err()
+    );
+    assert_eq!(
+        schema["move_sound"].parse_text("move_sound", "").unwrap(),
+        json!("")
+    );
+}
+
+#[test]
 fn only_the_attached_object_moves() {
     // The scene connects the player spawn to scripts/move_2d.rhai.
     let scene = Scene::from_json(SWAMP).unwrap();
@@ -23,6 +79,7 @@ fn only_the_attached_object_moves() {
     let input = ObjectInput {
         axis: [1.0, 0.0],
         started: true,
+        ..ObjectInput::default()
     };
     let elapsed = Duration::from_millis(500);
     let player = runtime.update("player-spawn", elapsed, input).unwrap();
@@ -73,6 +130,7 @@ fn shared_script_has_separate_settings_for_each_object() {
     let input = ObjectInput {
         axis: [1.0, 1.0],
         started: true,
+        ..ObjectInput::default()
     };
     let elapsed = Duration::from_secs(1);
     let faster = runtime.update("cypress", elapsed, input).unwrap();
@@ -94,10 +152,17 @@ fn shared_script_has_separate_settings_for_each_object() {
 
     let original = runtime.start("player-spawn").unwrap();
     assert_eq!(original[0].layer, Some(2));
-    assert!(original[0].texture.is_none());
+    assert_eq!(
+        original[0].texture.as_deref(),
+        Some("assets/sprites/swamp-explorer.png")
+    );
     let player = runtime.update("player-spawn", elapsed, input).unwrap();
     let [x, y] = player[0].move_by;
     assert!((x.hypot(y) - 5.0).abs() < 1e-9);
+    assert_eq!(
+        player[0].play_sound.as_deref(),
+        Some("assets/sounds/swamp-step.wav")
+    );
 }
 
 #[test]
@@ -118,7 +183,7 @@ fn one_object_runs_its_scripts_in_attachment_order() {
             Duration::from_secs(1),
             ObjectInput {
                 axis: [1.0, 0.0],
-                started: false,
+                ..ObjectInput::default()
             },
         )
         .unwrap();

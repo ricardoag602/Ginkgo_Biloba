@@ -5,6 +5,17 @@ use super::ui::{Canvas, Rect, Theme};
 const ROW_HEIGHT: i32 = 30;
 const FIRST_ROW: i32 = 44;
 
+fn create_button(width: i32, scale: i32) -> Rect {
+    Rect::new(width - 94 * scale, 8 * scale, 80 * scale, 27 * scale)
+}
+
+pub fn create_at(bounds: Rect, scale: i32, point: [f64; 2]) -> bool {
+    bounds
+        .local(point)
+        .and_then(|point| create_button(bounds.width, scale).local(point))
+        .is_some()
+}
+
 pub fn visible_rows(bounds: Rect, scale: i32) -> usize {
     ((bounds.height - FIRST_ROW * scale).max(0) / (ROW_HEIGHT * scale)) as usize
 }
@@ -20,12 +31,35 @@ pub fn draw(
     document: &Document,
     selected_id: Option<&str>,
     offset: usize,
+    editable: bool,
     scale: i32,
     theme: &Theme,
 ) {
     canvas.fill(theme.panel);
     canvas.rect(canvas.width - 1, 0, 1, canvas.height, theme.border);
     canvas.text(14 * scale, 17 * scale, "HIERARCHY", scale, theme.muted);
+    let button = create_button(canvas.width, scale);
+    canvas.rect(
+        button.x,
+        button.y,
+        button.width,
+        button.height,
+        theme.surface,
+    );
+    canvas.outline(
+        button.x,
+        button.y,
+        button.width,
+        button.height,
+        theme.border,
+    );
+    canvas.text(
+        button.x + 8 * scale,
+        button.y + 10 * scale,
+        "+ Object",
+        scale,
+        if editable { theme.ink } else { theme.muted },
+    );
     let count = ((canvas.height - FIRST_ROW * scale).max(0) / (ROW_HEIGHT * scale)) as usize;
     for (index, row) in document
         .hierarchy

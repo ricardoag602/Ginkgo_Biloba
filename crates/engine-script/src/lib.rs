@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use engine_scene::{Scene, SceneError};
-use properties::{Property, project_reference};
+use engine_scene::{Scene, SceneError, SceneObject};
+use properties::project_reference;
+pub use properties::{Property, PropertyKind};
 use rhai::{AST, CallFnOptions, Dynamic, Engine, FuncArgs, Scope};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -28,11 +29,66 @@ pub struct ScriptAttachment {
     pub properties: BTreeMap<String, Value>,
 }
 
+impl ScriptAttachment {
+    pub fn on(object: &SceneObject) -> Result<Vec<Self>, SceneError> {
+        Ok(object.component(SCRIPT_COMPONENT)?.unwrap_or_default())
+    }
+
+    /// Reads declared properties using the same compilation path as Play.
+    pub fn schema(
+        &self,
+        project_root: impl AsRef<Path>,
+    ) -> Result<BTreeMap<String, Property>, ScriptError> {
+        let root = canonical_path(project_root.as_ref())?;
+        let (file, path) = resolve_script(&root, &self.file)?;
+        Ok(compile(&script_engine(), &path, &file)?.properties)
+    }
+
+    /// Compares an existing attachment with a normalized project-relative path.
+    pub fn refers_to(&self, file: &str) -> bool {
+        self.file
+            .replace('\\', "/")
+            .split('/')
+            .filter(|component| !component.is_empty() && *component != ".")
+            .eq(file.split('/'))
+    }
+
+    /// Prepares a project-relative attachment using the script's property defaults.
+    pub fn from_file(project_root: impl AsRef<Path>, file: &str) -> Result<Self, ScriptError> {
+        let root = canonical_path(project_root.as_ref())?;
+        let (_, path) = resolve_script(&root, file)?;
+        if !path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("rhai"))
+        {
+            return Err(ScriptError::Invalid("Choose a .rhai script file".into()));
+        }
+        let file = path
+            .strip_prefix(&root)
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or_else(|| {
+                ScriptError::Invalid("Script path must be representable as text".into())
+            })?
+            .replace('\\', "/");
+        compile(&script_engine(), &path, &file)?;
+        Ok(Self {
+            file,
+            properties: BTreeMap::new(),
+        })
+    }
+}
+
 /// Input the game supplies for the object it is updating.
 #[derive(Clone, Copy, Debug, Default, Serialize)]
 pub struct ObjectInput {
     pub axis: [f64; 2],
     pub started: bool,
+    pub dash: bool,
+    /// Maximum dash displacement this step in parent-local units. Negative means unrestricted.
+    pub dash_limit: f64,
+    pub sweep_step: [f64; 2],
 }
 
 /// Changes a script requests for its own object. The game applies these to live state.
@@ -91,20 +147,14 @@ impl ScriptRuntime {
     pub fn load(project_root: impl AsRef<Path>, scene: &Scene) -> Result<Self, ScriptError> {
         scene.validate()?;
         let root = canonical_path(project_root.as_ref())?;
-        let mut engine = Engine::new();
-        engine
-            .set_max_operations(20_000)
-            .set_max_array_size(256)
-            .set_max_map_size(128)
-            .set_max_string_size(16_384)
-            .set_fail_on_invalid_map_property(true);
+        let engine = script_engine();
         let mut compiled = HashMap::new();
         let mut objects = HashMap::new();
         for object in &scene.objects {
-            let Some(attachments) = object.component::<Vec<ScriptAttachment>>(SCRIPT_COMPONENT)?
-            else {
+            let attachments = ScriptAttachment::on(object)?;
+            if attachments.is_empty() {
                 continue;
-            };
+            }
             let scripts = attachments
                 .into_iter()
                 .map(|attachment| {
@@ -143,9 +193,15 @@ impl ScriptRuntime {
         let Some(scripts) = self.objects.get(object_id) else {
             return Ok(Vec::new());
         };
-        if !input.axis.into_iter().all(f64::is_finite) {
+        if !input
+            .axis
+            .into_iter()
+            .chain(input.sweep_step)
+            .chain([input.dash_limit])
+            .all(f64::is_finite)
+        {
             return Err(ScriptError::Invalid(
-                "script input axes must be finite".into(),
+                "script movement input must be finite".into(),
             ));
         }
         let input = rhai::serde::to_dynamic(input).map_err(|error| {
@@ -198,13 +254,7 @@ fn bind_attachment(
     cache: &mut HashMap<PathBuf, Rc<CompiledScript>>,
     attachment: &ScriptAttachment,
 ) -> Result<BoundScript, ScriptError> {
-    let file = project_reference(&attachment.file)?;
-    let path = canonical_path(&root.join(&file))?;
-    if !path.starts_with(root) {
-        return Err(ScriptError::Invalid(
-            "script file resolves outside the project".into(),
-        ));
-    }
+    let (file, path) = resolve_script(root, &attachment.file)?;
     let script = match cache.entry(path) {
         std::collections::hash_map::Entry::Occupied(entry) => Rc::clone(entry.get()),
         std::collections::hash_map::Entry::Vacant(entry) => {
@@ -235,6 +285,28 @@ fn bind_attachment(
         script,
         properties: properties.into(),
     })
+}
+
+fn script_engine() -> Engine {
+    let mut engine = Engine::new();
+    engine
+        .set_max_operations(20_000)
+        .set_max_array_size(256)
+        .set_max_map_size(128)
+        .set_max_string_size(16_384)
+        .set_fail_on_invalid_map_property(true);
+    engine
+}
+
+fn resolve_script(root: &Path, reference: &str) -> Result<(String, PathBuf), ScriptError> {
+    let file = project_reference(reference)?;
+    let path = canonical_path(&root.join(&file))?;
+    if !path.starts_with(root) {
+        return Err(ScriptError::Invalid(
+            "script file resolves outside the project".into(),
+        ));
+    }
+    Ok((file, path))
 }
 
 fn compile(engine: &Engine, path: &Path, name: &str) -> Result<CompiledScript, ScriptError> {

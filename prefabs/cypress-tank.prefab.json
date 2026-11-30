@@ -1,0 +1,63 @@
+{
+  "format_version": 1,
+  "name": "Cypress Tank",
+  "root": "cypress",
+  "objects": [
+    {
+      "id": "cypress",
+      "name": "Cypress Tank",
+      "transform": {
+        "position": [
+          0,
+          0
+        ]
+      },
+      "components": {
+        "engine.box_collider_2d": {
+          "size": [
+            2,
+            2
+          ]
+        },
+        "engine.shape_2d": {
+          "kind": "ellipse",
+          "size": [
+            2,
+            2
+          ],
+          "color": [
+            166,
+            196,
+            111
+          ]
+        },
+        "ginkgo.cypress": {
+          "windup_ms": 350,
+          "attack_hitbox": "cypress-slam",
+          "damage": 20,
+          "recovery_ms": 700,
+          "max_health": 100
+        }
+      }
+    },
+    {
+      "id": "cypress-slam",
+      "name": "Slam Hitbox",
+      "parent": "cypress",
+      "transform": {
+        "position": [
+          -1,
+          0
+        ]
+      },
+      "components": {
+        "engine.box_collider_2d": {
+          "size": [
+            5,
+            3.5
+          ]
+        }
+      }
+    }
+  ]
+}
